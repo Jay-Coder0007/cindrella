@@ -1,0 +1,6 @@
+SpeechRecognition==3.10.0
+pyaudio==0.2.14
+google-generativeai==0.3.2
+edge-tts==6.1.9
+playsound==1.2.2
+
