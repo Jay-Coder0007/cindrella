@@ -1,7 +1,7 @@
 # run.py
 from voice_assistant import stt, llm, tts
 from voice_assistant.config import CACHE_DIR
-from voice_assistant.utils import ffmpeg_available
+from voice_assistant.utils import ffmpeg_available, detect_language
 import time
 
 def main():
@@ -14,17 +14,14 @@ def main():
         if not txt:
             continue
         txt_stripped = txt.strip()
-        if any(w in txt_stripped.lower() for w in ["exit","bye","quit","goodbye"]):
+        if any(w in txt_stripped.lower() for w in ["exit", "bye", "quit", "goodbye", "stop", "chalel", "chalega"]):
             farewell = {
                 "en": "Goodbye! Have a nice day.",
                 "hi": "अलविदा! आपका दिन शुभ हो।",
                 "mr": "नमस्कार! तुमचा दिवस शुभ असो."
             }
             # choose last used language to say goodbye (detect)
-            lang = "en"
-            if any('\u0900' <= ch <= '\u097F' for ch in txt_stripped):
-                # choose devanagari detection (heuristic)
-                lang = "mr" if any(ch in "अआइईउऊएऐओऔ" for ch in txt_stripped) else "hi"
+            lang = detect_language(txt_stripped)
             tts.speak_text(farewell.get(lang, farewell["en"]))
             break
 
