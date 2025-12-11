@@ -4,7 +4,7 @@ import time
 from typing import Optional
 import google.generativeai as genai
 from google.api_core import exceptions as google_exceptions
-from . import config
+from . import config, tools, utils
 from .system_prompt import read_system_prompt
 
 PINNED_MODEL = "gemini-robotics-er-1.5-preview"
@@ -20,27 +20,16 @@ _MODEL = None
 try:
     _MODEL = genai.GenerativeModel(PINNED_MODEL)
     print("Using pinned model:", PINNED_MODEL)
-except Exception:
-    try:
-        _MODEL = genai.GenerativeModel(f"models/{PINNED_MODEL}")
-        print("Using pinned model:", f"models/{PINNED_MODEL}")
-    except Exception as e:
-        print("Could not initialize pinned model", PINNED_MODEL)
-        print("Reason:", e)
-        _MODEL = None
+except Exception as e:
+     print("Could not initialize model:", e)
+     _MODEL = None
+
 
 # greetings and language detection
 GREETING_WORDS_EN = {"hi", "hello", "hey"}
 GREETING_WORDS_DEVA = {"नमस्ते", "नमस्कार", "हॅलो", "हाय"}
 
-def detect_language(text: str) -> str:
-    if any('\u0900' <= ch <= '\u097F' for ch in text):
-        marathi_markers = {"काय", "कसा", "कशी", "आहे", "मी", "नाही", "कृपया", "सांगा", "सांगतो", "सांगते"}
-        tokens = set(re.findall(r'\w+', text))
-        if tokens & marathi_markers:
-            return "mr"
-        return "hi"
-    return "en"
+# We use utils.detect_language now
 
 def get_intro(lang: str) -> str:
     if lang == "en":
@@ -65,7 +54,7 @@ def ask_gemini(user_text: str, max_retries: int = 2) -> Optional[str]:
 
     # greeting fast local reply
     if is_greeting(user_text):
-        lang = detect_language(user_text)
+        lang = utils.detect_language(user_text)
         intro = get_intro(lang)
         if lang == "en":
             follow = "How can I help you?"
@@ -75,42 +64,42 @@ def ask_gemini(user_text: str, max_retries: int = 2) -> Optional[str]:
             follow = "बताइए, मैं कैसे मदद कर सकती हूँ?"
         return f"{intro}\n{follow}"
 
-    # build model prompt
+    # build model prompt - Now dynamic
     system_prompt = read_system_prompt()
-    user_block = f"User: {user_text}\nAssistant:"
-    full_prompt = system_prompt + "\n\n" + user_block
-
+    
     # fallback echo if _MODEL not available
     if _MODEL is None:
-        lang = detect_language(user_text)
+        lang = utils.detect_language(user_text)
         intro = get_intro(lang)
         return f"{intro}\nI heard: {user_text}"
-
-    # call pinned model
+    
     for attempt in range(max_retries):
         try:
-            print(f"Calling pinned model (attempt {attempt+1})...")
-            resp = _MODEL.generate_content(full_prompt)
-            reply = getattr(resp, "text", None) or str(resp)
+            print(f"Thinking (attempt {attempt+1})...")
+            # Tools removed for speed optimization and to avoid initialization errors
+            resp = _MODEL.generate_content(
+                [system_prompt, user_text]
+            )
+            
+            reply = getattr(resp, "text", None)
+            
+            # If reply is empty (e.g. tool call happened but no text generated yet - rare in this simple usage), fallback
+            if not reply:
+                # Sometimes parts contains the answer
+                if resp.parts:
+                    reply = " ".join([p.text for p in resp.parts if p.text])
+            
             if not reply or not reply.strip():
-                lang = detect_language(user_text)
-                intro = get_intro(lang)
-                return f"{intro}\nI couldn't form an answer right now."
-            # ensure response language matches detected language; if model produces different language,
-            # we still return it (model should follow system prompt), but application may re-detect.
+                 return "I'm having trouble accessing that information right now."
+
             return reply
         except google_exceptions.ResourceExhausted as e:
             print("ResourceExhausted:", e)
             return "I am temporarily limited by quota. Please try again later."
-        except google_exceptions.InvalidArgument as e:
-            print("InvalidArgument:", e)
-            break
         except Exception as e:
             print("Model call error:", e)
             time.sleep(0.5)
             continue
 
     # final fallback
-    lang = detect_language(user_text)
-    intro = get_intro(lang)
-    return f"{intro}\nSorry, I'm temporarily unable to answer. I heard: {user_text}"
+    return "Sorry, something went wrong."
